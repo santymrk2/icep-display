@@ -11,6 +11,9 @@
   body { font-family: Arial, Helvetica, sans-serif; color: #fff; background: #000 !important; }
   #stage { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: #000 !important; overflow: hidden; }
   #stage { -webkit-transform-origin: 0 0; transform-origin: 0 0; }
+  /* Capa sin girar para videos que ya vienen girados del servidor (el TV no puede girar video con CSS). */
+  #vstage { position: absolute; top: 0; left: 0; width: 100%; height: 100%; overflow: hidden; }
+  html.playing-video #vstage { background: transparent !important; }
   .media { position: absolute; top: 0; left: 0; width: 100%; height: 100%; border: none; outline: none; }
   img.media { background: #000; -webkit-object-fit: contain; -o-object-fit: contain; object-fit: contain; }
   .media.cover { -webkit-object-fit: cover; -o-object-fit: cover; object-fit: cover; }
@@ -30,6 +33,7 @@
 </style>
 </head>
 <body>
+<div id="vstage"></div>
 <div id="stage"></div>
 <div id="msg"><div class="inner"><div class="small" id="msg-top"></div><div class="code" id="msg-code"></div><div class="small" id="msg-bottom"></div></div></div>
 <div id="status" title="Sin conexión con el servidor"></div>
@@ -40,6 +44,7 @@
 
   var TOKEN_KEY = 'carteleria.token';
   var stage = document.getElementById('stage');
+  var vstage = document.getElementById('vstage');
   var msgBox = document.getElementById('msg');
   var statusDot = document.getElementById('status');
 
@@ -186,13 +191,17 @@
   var currentTimer = null;
   var currentEl = null;
 
+  function emptyLayer(layer) {
+    while (layer.firstChild) {
+      var el = layer.firstChild;
+      if (el.tagName === 'VIDEO') { try { el.pause(); el.removeAttribute('src'); el.load(); } catch (e) {} }
+      layer.removeChild(el);
+    }
+  }
   function clearStage() {
     if (currentTimer) { clearTimeout(currentTimer); currentTimer = null; }
-    while (stage.firstChild) {
-      var el = stage.firstChild;
-      if (el.tagName === 'VIDEO') { try { el.pause(); el.removeAttribute('src'); el.load(); } catch (e) {} }
-      stage.removeChild(el);
-    }
+    emptyLayer(stage);
+    emptyLayer(vstage);
     currentEl = null;
     document.documentElement.className = '';
   }
@@ -200,7 +209,7 @@
   function samePlaylist(a, b) {
     if (a.length !== b.length) return false;
     for (var i = 0; i < a.length; i++) {
-      if (a[i].id !== b[i].id || a[i].url !== b[i].url || a[i].durationSeconds !== b[i].durationSeconds || a[i].fit !== b[i].fit || a[i].transition !== b[i].transition || a[i].rotation !== b[i].rotation || a[i].flipH !== b[i].flipH || a[i].flipV !== b[i].flipV || a[i].sound !== b[i].sound) return false;
+      if (a[i].id !== b[i].id || a[i].url !== b[i].url || a[i].durationSeconds !== b[i].durationSeconds || a[i].fit !== b[i].fit || a[i].transition !== b[i].transition || a[i].rotation !== b[i].rotation || a[i].flipH !== b[i].flipH || a[i].flipV !== b[i].flipV || a[i].sound !== b[i].sound || !!a[i].prerotated !== !!b[i].prerotated) return false;
     }
     return true;
   }
@@ -294,15 +303,18 @@
     var fade = tr === 'dissolve' && old && playlist.length > 1 && !isVideo && old.tagName !== 'VIDEO';
     document.documentElement.className = isVideo ? 'playing-video' : '';
     // Giro y espejo del elemento (en 90/270 se escala para que siga entrando en pantalla).
+    var prerotated = isVideo && !!item.prerotated;
+    var layer = prerotated ? vstage : stage;
     var rot = item.rotation || 0, fx = item.flipH ? -1 : 1, fy = item.flipV ? -1 : 1;
-    if (rot || fx < 0 || fy < 0) {
+    if (!prerotated && (rot || fx < 0 || fy < 0)) {
       var sw = stage.offsetWidth || 1, sh = stage.offsetHeight || 1;
       var sc = (rot === 90 || rot === 270) ? Math.min(sw / sh, sh / sw) : 1;
       var tf = 'rotate(' + rot + 'deg) scale(' + (fx * sc) + ',' + (fy * sc) + ')';
       el.style.webkitTransform = tf; el.style.transform = tf;
     }
     if (fade) el.className += ' fade';
-    stage.appendChild(el);
+    if (DEBUG || isVideo) debug(prerotated ? 'video ya girado por el servidor (sin giro CSS)' : (rotation || rot ? 'video girado con CSS ' + ((rotation + rot) % 360) + '° (puede no verse en TV hasta que esté la copia girada)' : 'video sin giro'));
+    layer.appendChild(el);
     currentEl = el;
 
     // Si es video, forzar inicio de carga y reproducción una vez en el DOM
@@ -338,9 +350,9 @@
     }
 
     function dropOld() {
-      if (old && old.parentNode === stage) {
+      if (old && old.parentNode) {
         if (old.tagName === 'VIDEO') { try { old.pause(); old.removeAttribute('src'); old.load(); } catch (e) {} }
-        stage.removeChild(old);
+        old.parentNode.removeChild(old);
       }
     }
     if (fade) {

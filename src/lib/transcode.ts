@@ -123,6 +123,7 @@ async function processAsset(id: string) {
       return;
     }
     await minio.removeObject(BUCKET, asset.objectKey).catch(() => {});
+    await removeVariants(asset.objectKey).catch(() => {});
     console.log(`> Video ${asset.originalName}: listo`);
   } catch (err) {
     // Si falla se deja el original tal cual; puede que igual se reproduzca.
@@ -146,4 +147,96 @@ export function enqueueTranscode(id: string) {
 export async function resumeTranscodes() {
   const pending = await db.select({ id: mediaAssets.id }).from(mediaAssets).where(eq(mediaAssets.processing, true));
   for (const { id } of pending) enqueueTranscode(id);
+}
+
+/* ---------- Copias giradas para pantallas giradas ----------
+ * En los TV el video se dibuja en una capa de hardware que no acompaña los giros de CSS:
+ * si la pantalla (o el ítem) está girada, el video se reproduce pero no se ve.
+ * Por eso, para cada combinación de giro y espejo que haga falta, se genera una copia del video
+ * ya girada (ffmpeg) y el reproductor la muestra sin girar. Se crean la primera vez que se piden;
+ * mientras tanto se manda el video original (como antes). */
+
+const variantReady = new Set<string>();
+const variantPending = new Set<string>();
+
+/** Clave del objeto girado: "<original sin extensión>-v<grados>[h][v].mp4". */
+export function variantKey(objectKey: string, degrees: number, flipH: boolean, flipV: boolean) {
+  return `${objectKey.replace(/(\.[^./]*)?$/, "")}-v${degrees}${flipH ? "h" : ""}${flipV ? "v" : ""}.mp4`;
+}
+
+/** Prefijo común de todas las copias giradas de un video (para borrarlas junto con el original). */
+export function variantPrefix(objectKey: string) {
+  return `${objectKey.replace(/(\.[^./]*)?$/, "")}-v`;
+}
+
+/**
+ * Devuelve la clave de la copia girada si ya existe; si no, la encola y devuelve null.
+ * degrees es el giro total en sentido horario (0/90/180/270); los espejos se aplican antes de girar,
+ * igual que el transform "rotate() scale()" del reproductor.
+ */
+export async function rotatedVariant(objectKey: string, degrees: number, flipH: boolean, flipV: boolean): Promise<string | null> {
+  const key = variantKey(objectKey, degrees, flipH, flipV);
+  if (variantReady.has(key)) return key;
+  if (variantPending.has(key)) return null;
+  try {
+    await minio.statObject(BUCKET, key);
+    variantReady.add(key);
+    return key;
+  } catch {
+    variantPending.add(key);
+    g.__transcodeQueue = (g.__transcodeQueue ?? Promise.resolve())
+      .then(() => makeVariant(objectKey, key, degrees, flipH, flipV))
+      .catch(console.error)
+      .finally(() => variantPending.delete(key));
+    return null;
+  }
+}
+
+async function makeVariant(objectKey: string, key: string, degrees: number, flipH: boolean, flipV: boolean) {
+  const filters: string[] = [];
+  if (flipH) filters.push("hflip");
+  if (flipV) filters.push("vflip");
+  if (degrees === 90) filters.push("transpose=clock");
+  else if (degrees === 180) filters.push("hflip", "vflip");
+  else if (degrees === 270) filters.push("transpose=cclock");
+  filters.push("format=yuv420p");
+  const out = join(tmpdir(), `carteleria-${randomUUID()}.mp4`);
+  try {
+    console.log(`> Video ${objectKey}: se genera copia girada ${degrees}°${flipH ? " espejo H" : ""}${flipV ? " espejo V" : ""}`);
+    await run("ffmpeg", [
+      "-v", "error", "-y", "-i", objectUrl(objectKey),
+      "-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn", "-map_metadata", "-1", "-movflags", "+faststart",
+      "-vf", filters.join(","),
+      "-c:v", "libx264", "-preset", "veryfast", "-profile:v", "main", "-level:v", "4.1",
+      "-crf", "21", "-maxrate", "8M", "-bufsize", "16M",
+      "-c:a", "aac", "-b:a", "160k", "-ac", "2", "-ar", "48000",
+      out,
+    ]);
+    // Si el video se borró mientras tanto, no dejar la copia huérfana.
+    const [still] = await db.select({ id: mediaAssets.id }).from(mediaAssets).where(eq(mediaAssets.objectKey, objectKey));
+    if (!still) return;
+    await minio.fPutObject(BUCKET, key, out, { "Content-Type": "video/mp4" });
+    variantReady.add(key);
+    console.log(`> Video ${objectKey}: copia girada lista`);
+  } catch (err) {
+    console.error(`> No se pudo generar la copia girada de ${objectKey}:`, (err as Error).message);
+    return;
+  } finally {
+    await unlink(out).catch(() => {});
+  }
+  await refreshAll();
+}
+
+/** Borra las copias giradas de un video. */
+export async function removeVariants(objectKey: string) {
+  const prefix = variantPrefix(objectKey);
+  const keys: string[] = [];
+  await new Promise<void>((resolve, reject) => {
+    const stream = minio.listObjectsV2(BUCKET, prefix, true);
+    stream.on("data", (o) => o.name && keys.push(o.name));
+    stream.on("end", () => resolve());
+    stream.on("error", reject);
+  });
+  for (const k of keys) variantReady.delete(k);
+  if (keys.length) await minio.removeObjects(BUCKET, keys);
 }

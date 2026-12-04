@@ -15,6 +15,8 @@ export type PlayItem = {
   flipV: boolean;
   /** Videos: con sonido. Si el navegador bloquea el audio, se reproduce silenciado. */
   sound: boolean;
+  /** Videos: el archivo ya viene girado/espejado según la pantalla y el ítem; el reproductor no lo gira. */
+  prerotated?: boolean;
 };
 
 /** Cómo se muestra el contenido en esta pantalla. */

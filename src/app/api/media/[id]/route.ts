@@ -3,6 +3,7 @@ import { db } from "@/db";
 import { mediaAssets, mediaFolders } from "@/db/schema";
 import { refreshAll } from "@/lib/hub";
 import { error, json } from "@/lib/http";
+import { removeVariants } from "@/lib/transcode";
 import { BUCKET, minio, publicUrl } from "@/lib/storage";
 
 type Ctx = { params: Promise<{ id: string }> };
@@ -47,6 +48,7 @@ export async function DELETE(_req: Request, { params }: Ctx) {
   if (!asset) return error("Archivo no encontrado", 404);
   await minio.removeObject(BUCKET, asset.objectKey);
   if (asset.thumbnailKey) await minio.removeObject(BUCKET, asset.thumbnailKey).catch(() => {});
+  if (asset.kind === "video") await removeVariants(asset.objectKey).catch(() => {});
   await refreshAll();
   return json({ ok: true });
 }

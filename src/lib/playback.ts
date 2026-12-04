@@ -2,6 +2,7 @@ import { and, asc, desc, eq, gt, isNull, or } from "drizzle-orm";
 import { db } from "@/db";
 import { devices, mediaAssets, presentationItems, presentations, schedules, takeovers } from "@/db/schema";
 import { effectiveRotation } from "./orientation";
+import { rotatedVariant } from "./transcode";
 import { loadSchedules } from "./schedules";
 import { occursOn } from "./recurrence";
 import { publicUrl } from "./storage";
@@ -58,16 +59,31 @@ export async function resolvePlayback(deviceId: string, now = new Date()): Promi
     .where(eq(devices.id, deviceId));
   const cfg = await getSettings();
   const base = await resolveContent(deviceId, now, cfg.timezone);
+  const rotation = device ? effectiveRotation(device, base.items.length ? base.style.orientation : null).rotation : 0;
   return {
     type: "play",
     source: base.source,
     label: base.label,
-    items: base.items,
+    items: await Promise.all(base.items.map((item) => withRotatedVideo(item, rotation))),
     orientation: base.style.orientation,
     transition: base.style.transition,
-    rotation: device ? effectiveRotation(device, base.items.length ? base.style.orientation : null).rotation : 0,
+    rotation,
     background: await backgroundUrl(cfg),
   };
+}
+
+/**
+ * Los TV no pueden girar un video con CSS (se reproduce pero no se ve): si el video tiene que verse
+ * girado o espejado, se manda una copia del archivo ya girada (ver rotatedVariant en transcode.ts).
+ */
+async function withRotatedVideo(item: PlayItem, screenRotation: number): Promise<PlayItem> {
+  if (item.kind !== "video") return item;
+  const degrees = (((screenRotation + item.rotation) % 360) + 360) % 360;
+  if (!degrees && !item.flipH && !item.flipV) return item;
+  if (!item.url.startsWith("/files/")) return item;
+  const objectKey = item.url.slice("/files/".length).split("/").map(decodeURIComponent).join("/");
+  const key = await rotatedVariant(objectKey, degrees, item.flipH, item.flipV);
+  return key ? { ...item, url: publicUrl(key), prerotated: true } : item;
 }
 
 type Content = { source: PlaySource; label: string | null; items: PlayItem[]; style: Style };
