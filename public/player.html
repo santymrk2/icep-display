@@ -11,11 +11,14 @@
   body { font-family: Arial, Helvetica, sans-serif; color: #fff; background: #000 !important; }
   #stage { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: #000 !important; overflow: hidden; }
   #stage { -webkit-transform-origin: 0 0; transform-origin: 0 0; }
-  .media { position: absolute; top: 0; left: 0; width: 100%; height: 100%; -webkit-object-fit: contain; -o-object-fit: contain; object-fit: contain; border: none; outline: none; }
-  img.media { background: #000; }
-  /* En Smart TVs (Tizen/webOS/MSX) el video usa un hardware plane transparente. El fondo opaco lo tapa. */
-  video.media { background: transparent !important; }
+  .media { position: absolute; top: 0; left: 0; width: 100%; height: 100%; border: none; outline: none; }
+  img.media { background: #000; -webkit-object-fit: contain; -o-object-fit: contain; object-fit: contain; }
   .media.cover { -webkit-object-fit: cover; -o-object-fit: cover; object-fit: cover; }
+  /* En los TV (Titan OS, Tizen, webOS) el video se dibuja en una capa de hardware DETRÁS de la página:
+     mientras se muestra un video, la página entera tiene que ser transparente o el video queda tapado (negro).
+     El <video> ya muestra el cuadro entero sin deformarlo, así que en modo "contain" no lleva object-fit. */
+  video.media { background: transparent !important; }
+  html.playing-video, html.playing-video body, html.playing-video #stage { background: transparent !important; background-color: transparent !important; }
   .media.fade { opacity: 0; -webkit-transition: opacity 0.8s ease; transition: opacity 0.8s ease; }
   .media.fade.in { opacity: 1; }
   .bg { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: #000 center center no-repeat; background-size: cover; }
@@ -147,9 +150,11 @@
     while (debugBox.childNodes.length > 40) debugBox.removeChild(debugBox.firstChild);
   }
   // Qué sabe reproducir este navegador (se manda una vez al conectar).
-  function reportCapabilities() {
+  var capsSent = false;
+  function reportCapabilities(probe) {
+    if (capsSent) return;
+    capsSent = true;
     debug('navegador: ' + navigator.userAgent);
-    var probe = document.createElement('video');
     var types = ['video/mp4; codecs="avc1.42E01E"', 'video/mp4; codecs="avc1.4D4029"', 'video/mp4; codecs="avc1.640028"', 'video/mp4; codecs="avc1.4D4029, mp4a.40.2"', 'video/mp4; codecs="hvc1"', 'video/webm; codecs="vp9"'];
     var out = [];
     for (var i = 0; i < types.length; i++) {
@@ -160,6 +165,7 @@
     debug('formatos: ' + out.join(' | '));
   }
   function watchEvents(v, item) {
+    reportCapabilities(v);
     debug('video ' + item.url + ' sonido=' + !!item.sound);
     var evs = ['loadedmetadata', 'canplay', 'playing', 'stalled', 'ended', 'abort', 'emptied'];
     var seen = {};
@@ -188,6 +194,7 @@
       stage.removeChild(el);
     }
     currentEl = null;
+    document.documentElement.className = '';
   }
 
   function samePlaylist(a, b) {
@@ -283,7 +290,9 @@
     // Reemplazo sin parpadeo: se agrega el nuevo elemento y luego se quita el anterior.
     var old = currentEl;
     var tr = item.transition || (dissolve ? 'dissolve' : 'cut');
-    var fade = tr === 'dissolve' && old && playlist.length > 1;
+    var isVideo = item.kind !== 'image';
+    var fade = tr === 'dissolve' && old && playlist.length > 1 && !isVideo && old.tagName !== 'VIDEO';
+    document.documentElement.className = isVideo ? 'playing-video' : '';
     // Giro y espejo del elemento (en 90/270 se escala para que siga entrando en pantalla).
     var rot = item.rotation || 0, fx = item.flipH ? -1 : 1, fy = item.flipV ? -1 : 1;
     if (rot || fx < 0 || fy < 0) {
@@ -397,7 +406,6 @@
       showMessage('Código de vinculación', msg.code, 'Ingresalo en el panel, en Pantallas');
     } else if (msg.type === 'paired') {
       writeToken(msg.token);
-      reportCapabilities();
     } else if (msg.type === 'unpaired') {
       writeToken(null);
       clearLastPlay();
@@ -438,7 +446,6 @@
 
   // Si el TV arranca sin red, se muestra lo último que se reprodujo (las imágenes y videos
   // salen de la caché del navegador si ya se vieron; si no, se omiten y se reintenta).
-  if (readToken()) reportCapabilities();
   var cached = readToken() ? loadLastPlay() : null;
   if (cached && cached.items && cached.items.length) { setPlaylist(cached); } else { showMessage('Conectando…', '', ''); }
   connect();
