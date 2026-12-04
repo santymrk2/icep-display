@@ -55,6 +55,8 @@ export type DeviceDTO = {
   screenOrientation: Orientation | null;
   /** Lo que muestra ahora mismo. */
   content: { source: "takeover" | "schedule" | "default" | "none"; label: string | null; orientation: Orientation | null; autoRotated: boolean };
+  /** Diagnóstico reciente del reproductor (videos, formatos del navegador). Se pierde al reiniciar el servidor. */
+  log: { at: string; text: string }[];
 };
 
 export type Orientation = "landscape" | "portrait";

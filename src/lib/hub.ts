@@ -16,11 +16,31 @@ type Hub = {
   pending: Map<string, { ws: WebSocket; expiresAt: number }>;
   lastSent: WeakMap<WebSocket, string>;
   screens: WeakMap<WebSocket, { w: unknown; h: unknown }>;
+  /** Últimas líneas de diagnóstico de cada pantalla (solo en memoria). */
+  logs?: Map<string, { at: string; text: string }[]>;
 };
 
 const g = globalThis as unknown as { __hub?: Hub };
 export const hub: Hub =
   g.__hub ?? (g.__hub = { devices: new Map(), pending: new Map(), lastSent: new WeakMap(), screens: new WeakMap() });
+
+const logs = hub.logs ?? (hub.logs = new Map());
+const LOG_LINES = 60;
+
+function recordLog(deviceId: string, text: unknown) {
+  if (typeof text !== "string" || !text) return;
+  const line = { at: new Date().toISOString(), text: text.slice(0, 500) };
+  let list = logs.get(deviceId);
+  if (!list) logs.set(deviceId, (list = []));
+  list.push(line);
+  if (list.length > LOG_LINES) list.splice(0, list.length - LOG_LINES);
+  console.log(`> [pantalla ${deviceId.slice(0, 8)}] ${line.text}`);
+}
+
+/** Diagnóstico reciente que mandó el reproductor de la pantalla (más nuevo al final). */
+export function deviceLog(deviceId: string) {
+  return logs.get(deviceId) ?? [];
+}
 
 const PAIRING_TTL_MS = 10 * 60 * 1000;
 
@@ -57,6 +77,7 @@ export function attachDevice(deviceId: string, ws: WebSocket) {
     try {
       const m = JSON.parse(data.toString()) as ClientMessage;
       if (m.type === "screen") void recordScreen(deviceId, m.width, m.height);
+      else if (m.type === "log") recordLog(deviceId, m.text);
     } catch {}
   });
   let set = hub.devices.get(deviceId);

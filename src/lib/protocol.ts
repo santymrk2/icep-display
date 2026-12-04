@@ -38,4 +38,6 @@ export type ServerMessage =
 
 export type ClientMessage =
   | { type: "hello"; token: string | null; width?: number; height?: number }
-  | { type: "screen"; width: number; height: number };
+  | { type: "screen"; width: number; height: number }
+  /** Diagnóstico del reproductor (eventos y errores de video, formatos que soporta el navegador). */
+  | { type: "log"; text: string };

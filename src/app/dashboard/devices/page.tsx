@@ -822,6 +822,25 @@ function DeviceDrawer({
         </div>
       </Collapsible>
 
+      <Collapsible title="Diagnóstico">
+        <div className="space-y-2 p-1">
+          <p className="text-xs text-zinc-500">
+            Lo que informa el TV al reproducir videos: si un video no se ve, acá aparece el error o en qué paso se quedó.
+          </p>
+          {device.log.length ? (
+            <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-raised p-2 text-[11px] leading-snug text-zinc-300">
+              {device.log
+                .slice()
+                .reverse()
+                .map((l) => `${new Date(l.at).toLocaleTimeString("es-AR")} ${l.text}`)
+                .join("\n")}
+            </pre>
+          ) : (
+            <p className="text-xs text-zinc-500">Sin datos todavía. Aparecen cuando el TV se conecta con esta versión del reproductor.</p>
+          )}
+        </div>
+      </Collapsible>
+
       <Collapsible title="Calendario suscripto">
         <div className="space-y-2 p-1">
           <select

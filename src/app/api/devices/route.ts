@@ -1,7 +1,7 @@
 import { asc } from "drizzle-orm";
 import { db } from "@/db";
 import { devices } from "@/db/schema";
-import { isOnline } from "@/lib/hub";
+import { deviceLog, isOnline } from "@/lib/hub";
 import { json } from "@/lib/http";
 import { effectiveRotation } from "@/lib/orientation";
 import { resolvePlayback } from "@/lib/playback";
@@ -23,6 +23,7 @@ export async function GET() {
         return {
           ...d,
           online: isOnline(d.id),
+          log: deviceLog(d.id),
           screenOrientation,
           /** Qué se está mostrando ahora y con qué orientación fue diseñado. */
           content: { source: play.source, label: play.label, orientation: wanted, autoRotated },
